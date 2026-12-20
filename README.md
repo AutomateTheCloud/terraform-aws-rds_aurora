@@ -16,6 +16,7 @@ The defaults are the settings most production databases should have. A cluster c
 | Deletion protection | On | `deletion_protection` |
 | Final snapshot on delete | Taken and kept | `skip_final_snapshot` |
 | Instances | One writer, no standby | `instances.count` |
+| Instance size | Fixed: the class in `instances.instance_class` | `serverless` |
 | Automated backups | Kept for 7 days | `backup` |
 | Minor version upgrades | Applied by AWS in the maintenance window | `maintenance` |
 | Exported logs | None | `cloudwatch_logs` |
@@ -126,6 +127,7 @@ Each example is a complete configuration you can run with `terraform init` and `
 
 - [Basic cluster](https://github.com/AutomateTheCloud/terraform-aws-rds_aurora/tree/main/examples/basic): an Aurora PostgreSQL cluster with one instance, reachable from anywhere in the VPC.
 - [Complete](https://github.com/AutomateTheCloud/terraform-aws-rds_aurora/tree/main/examples/complete): most of the module's options, with access limited to one security group, a KMS key of your own, and Auto Scaling of readers.
+- [Serverless cluster](https://github.com/AutomateTheCloud/terraform-aws-rds_aurora/tree/main/examples/serverless): an Aurora Serverless v2 instance whose capacity follows the load, and that pauses when nothing is connected.
 
 ## Things to know
 
@@ -168,6 +170,19 @@ Use private subnets for `db_subnet_group_name`. `instances.publicly_accessible` 
 One instance is created as the writer, whichever RDS creates first, and the others as readers in the Availability Zones RDS chooses. If the writer fails, RDS promotes a reader, preferring the lowest promotion tier; the module gives `<name>-1` tier 0, `<name>-2` tier 1, and so on. With one instance there is no reader to promote, and [AWS documents](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/Concepts.AuroraHighAvailability.html) that recovery takes longer. After a failover, `metadata.rds_cluster_instance[*].writer` shows which instance is the writer.
 
 Not every instance class is available for every engine version, Region and Availability Zone, and Performance Insights does not work with every class. Check before you choose: `aws rds describe-orderable-db-instance-options --engine aurora-postgresql --engine-version 17.9 --db-instance-class db.t3.medium`.
+
+### Aurora Serverless v2
+
+With `serverless` and `instances.instance_class = "db.serverless"`, the instances have no fixed size. The capacity of each one moves between `serverless.min_capacity` and `serverless.max_capacity` as its load changes, and AWS charges for the capacity it uses. The limits belong to the cluster and apply to every instance. Changing them updates the cluster in place, without restarting the instances; a paused instance resumes. The engine version narrows what AWS accepts: `aws rds describe-db-engine-versions --engine aurora-postgresql --engine-version 17.9 --query 'DBEngineVersions[].ServerlessV2FeaturesSupport'` shows a version's limits.
+
+With `min_capacity = 0`, an instance pauses when nothing has been connected to it for `seconds_until_auto_pause`, and AWS charges for its storage only. In a test, an instance with no clients and the default 300 seconds paused six minutes after it was created. A paused instance still has the status `available`. Its `ServerlessDatabaseCapacity` metric in CloudWatch is 0, and the cluster's events record each pause and resume: `aws rds describe-events --source-type db-cluster --source-identifier <name>`. [AWS documents](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2-auto-pause.html) the rest:
+
+- The next connection resumes the instance and waits while it does, typically about 15 seconds, and 30 seconds or more after a day paused. Give clients a longer connection timeout, and have them try again.
+- The writer and the readers in promotion tiers 0 and 1 pause and resume together. In this module those are `<name>-1` and `<name>-2`; `<name>-3` and later pause on their own.
+- The writer does not pause while the cluster has an RDS Proxy, logical replication (binary log replication in Aurora MySQL) or a zero-ETL integration, or is the primary of a global database. The instances of a global database's secondary clusters never pause.
+- A paused instance writes no logs, and Enhanced Monitoring and Performance Insights collect nothing from it.
+
+You can turn Serverless v2 on for a cluster that has fixed-size instances, and off again: set or remove `serverless` and change `instances.instance_class` in the same apply. The cluster and its instances are changed in place, not replaced. Each instance restarts as its class changes, which took about five minutes in a test. After you turn it off, the cluster still has limits in AWS, the last maximum and a minimum of 0, which have no effect without `db.serverless` instances; `metadata.rds_cluster.serverlessv2_scaling_configuration` is empty whenever `serverless` is not set.
 
 ### Engine versions
 
@@ -261,7 +276,7 @@ Type: `string`
 
 Description: The cluster's DB instances. The one RDS creates first is the writer; the others are readers that take over if the writer fails. Each is named `<name>-<number>`.
 
-- `instance_class` - (Required) The instance class of every instance, such as `db.t4g.medium` or `db.r6g.large`. Not every class supports every engine version or Region: `aws rds describe-orderable-db-instance-options --engine <engine> --engine-version <version>` lists them.
+- `instance_class` - (Required) The instance class of every instance, such as `db.t4g.medium` or `db.r6g.large`, or `db.serverless` for Aurora Serverless v2, which also needs `serverless`. Not every class supports every engine version or Region: `aws rds describe-orderable-db-instance-options --engine <engine> --engine-version <version>` lists them.
 - `count` - (Optional) The number of instances, from `1` to `16`. Defaults to `1`, a writer with no standby. Use at least `2` for a cluster that must stay available when an instance or Availability Zone fails.
 - `publicly_accessible` - (Optional) Give the instances public IP addresses. Defaults to `false`. Even when `true`, only the sources in `security_group_ingress` can connect, and only from subnets with a route to an internet gateway.
 - `ca_cert_identifier` - (Optional) The certificate authority for the instances' TLS certificates, such as `rds-ca-rsa2048-g1`. Without it, AWS uses the Region's default. `aws rds describe-certificates` lists them.
@@ -596,6 +611,28 @@ map(object({
 
 Default: `{}`
 
+#### <a name="input_serverless"></a> [serverless](#input_serverless)
+
+Description: Aurora Serverless v2: the capacity of each instance follows its load between two limits, instead of staying one size. With the default, `null`, the instances are the size of `instances.instance_class`. Set this together with `instances.instance_class = "db.serverless"`: each needs the other.
+
+- `min_capacity` - (Required) The least capacity of each instance, in Aurora capacity units (ACUs): `0`, or `0.5` and up in steps of `0.5`. One ACU is about 2 GiB of memory, with the CPU and networking to match. With `0`, an instance that has had no connections for `seconds_until_auto_pause` pauses, and AWS does not charge for its capacity until a connection resumes it.
+- `max_capacity` - (Required) The most capacity of each instance: from `1` to `256` in steps of `0.5`, and no less than `min_capacity`. The AWS provider sets the upper limit; AWS itself allows `384` with the newest engine versions.
+- `seconds_until_auto_pause` - (Optional) Seconds without a connection before an instance pauses, from `300` to `86400` (one day). Only with `min_capacity = 0`, where it defaults to `300`.
+
+The engine version narrows these limits: older versions cannot pause, or stop at `128`. `aws rds describe-db-engine-versions --engine aurora-postgresql --engine-version 17.9 --query 'DBEngineVersions[].ServerlessV2FeaturesSupport'` shows a version's limits. Changing the values updates the cluster in place. See [Things to know](https://github.com/AutomateTheCloud/terraform-aws-rds_aurora#aurora-serverless-v2).
+
+Type:
+
+```hcl
+object({
+    min_capacity             = number
+    max_capacity             = number
+    seconds_until_auto_pause = optional(number)
+  })
+```
+
+Default: `null`
+
 #### <a name="input_skip_final_snapshot"></a> [skip_final_snapshot](#input_skip_final_snapshot)
 
 Description: Delete the cluster without taking a final snapshot. Defaults to `false`: deleting the cluster first takes a snapshot named `<name>-final-<8 hex digits>`, which is kept until you delete it.
@@ -648,7 +685,7 @@ Description: Everything the module created, in one object, so that other configu
 
 - `details` - The scope, purpose and environment, each with its `name`, `abbr` (lowercase, words joined by underscores) and `machine` (lowercase letters and numbers only) forms, and the `tags` applied to every resource.
 - `aws` - The `account.id`, and the `region` `name`, `abbr` (such as `use1` for `us-east-1`) and `description`.
-- `rds_cluster` - The cluster's `id`, `arn`, `endpoint` (the writer), `reader_endpoint` (the readers, or the writer when there are none), `port`, `engine`, `engine_version_actual`, `master_username`, `master_user_secret` (a list with the Secrets Manager secret's `secret_arn`, when RDS keeps the password), `cluster_resource_id` (for IAM database authentication policies), `kms_key_id`, `hosted_zone_id` and the rest of its attributes. The instances are in `rds_cluster_instance`, not in a `cluster_members` list.
+- `rds_cluster` - The cluster's `id`, `arn`, `endpoint` (the writer), `reader_endpoint` (the readers, or the writer when there are none), `port`, `engine`, `engine_version_actual`, `master_username`, `master_user_secret` (a list with the Secrets Manager secret's `secret_arn`, when RDS keeps the password), `cluster_resource_id` (for IAM database authentication policies), `kms_key_id`, `hosted_zone_id`, `serverlessv2_scaling_configuration` (a list with the limits from `serverless`, empty without it) and the rest of its attributes. The instances are in `rds_cluster_instance`, not in a `cluster_members` list.
 - `rds_cluster_instance` - The instances, in order (`<name>-1` first), each with its `identifier`, `endpoint`, `availability_zone`, `writer` (whether it is the writer now), `instance_class`, `dbi_resource_id` and the rest of its attributes.
 - `security_group` - The cluster's security group, with its `id`, `arn` and `name`. Use its `id` as a source in other groups' rules.
 - `vpc_security_group_ingress_rule` - The ingress rules, keyed like `security_group_ingress`, or `null` when there are none.

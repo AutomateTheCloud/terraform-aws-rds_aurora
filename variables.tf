@@ -277,7 +277,7 @@ variable "instances" {
   description = <<-EOT
     The cluster's DB instances. The one RDS creates first is the writer; the others are readers that take over if the writer fails. Each is named `<name>-<number>`.
 
-    - `instance_class` - (Required) The instance class of every instance, such as `db.t4g.medium` or `db.r6g.large`. Not every class supports every engine version or Region: `aws rds describe-orderable-db-instance-options --engine <engine> --engine-version <version>` lists them.
+    - `instance_class` - (Required) The instance class of every instance, such as `db.t4g.medium` or `db.r6g.large`, or `db.serverless` for Aurora Serverless v2, which also needs `serverless`. Not every class supports every engine version or Region: `aws rds describe-orderable-db-instance-options --engine <engine> --engine-version <version>` lists them.
     - `count` - (Optional) The number of instances, from `1` to `16`. Defaults to `1`, a writer with no standby. Use at least `2` for a cluster that must stay available when an instance or Availability Zone fails.
     - `publicly_accessible` - (Optional) Give the instances public IP addresses. Defaults to `false`. Even when `true`, only the sources in `security_group_ingress` can connect, and only from subnets with a route to an internet gateway.
     - `ca_cert_identifier` - (Optional) The certificate authority for the instances' TLS certificates, such as `rds-ca-rsa2048-g1`. Without it, AWS uses the Region's default. `aws rds describe-certificates` lists them.
@@ -545,6 +545,46 @@ variable "security_group_ingress" {
       (s.cidr_ipv4 == null || can(cidrnetmask(s.cidr_ipv4))) && (s.cidr_ipv6 == null || (can(cidrhost(s.cidr_ipv6, 0)) && strcontains(coalesce(s.cidr_ipv6, "-"), ":")))
     ])
     error_message = "security_group_ingress: cidr_ipv4 must be an IPv4 range such as 10.0.0.0/16, and cidr_ipv6 an IPv6 range such as 2001:db8::/56."
+  }
+}
+
+variable "serverless" {
+  description = <<-EOT
+    Aurora Serverless v2: the capacity of each instance follows its load between two limits, instead of staying one size. With the default, `null`, the instances are the size of `instances.instance_class`. Set this together with `instances.instance_class = "db.serverless"`: each needs the other.
+
+    - `min_capacity` - (Required) The least capacity of each instance, in Aurora capacity units (ACUs): `0`, or `0.5` and up in steps of `0.5`. One ACU is about 2 GiB of memory, with the CPU and networking to match. With `0`, an instance that has had no connections for `seconds_until_auto_pause` pauses, and AWS does not charge for its capacity until a connection resumes it.
+    - `max_capacity` - (Required) The most capacity of each instance: from `1` to `256` in steps of `0.5`, and no less than `min_capacity`. The AWS provider sets the upper limit; AWS itself allows `384` with the newest engine versions.
+    - `seconds_until_auto_pause` - (Optional) Seconds without a connection before an instance pauses, from `300` to `86400` (one day). Only with `min_capacity = 0`, where it defaults to `300`.
+
+    The engine version narrows these limits: older versions cannot pause, or stop at `128`. `aws rds describe-db-engine-versions --engine aurora-postgresql --engine-version 17.9 --query 'DBEngineVersions[].ServerlessV2FeaturesSupport'` shows a version's limits. Changing the values updates the cluster in place. See [Things to know](https://github.com/AutomateTheCloud/terraform-aws-rds_aurora#aurora-serverless-v2).
+  EOT
+  type = object({
+    min_capacity             = number
+    max_capacity             = number
+    seconds_until_auto_pause = optional(number)
+  })
+  default = null
+
+  validation {
+    condition     = var.serverless == null ? true : (var.serverless.min_capacity >= 0 && var.serverless.min_capacity * 2 == floor(var.serverless.min_capacity * 2))
+    error_message = "serverless.min_capacity must be 0, or 0.5 and up in steps of 0.5."
+  }
+
+  validation {
+    condition     = var.serverless == null ? true : (var.serverless.max_capacity >= 1 && var.serverless.max_capacity <= 256 && var.serverless.max_capacity * 2 == floor(var.serverless.max_capacity * 2) && var.serverless.max_capacity >= var.serverless.min_capacity)
+    error_message = "serverless.max_capacity must be from 1 to 256 in steps of 0.5, and no less than min_capacity."
+  }
+
+  validation {
+    # A conditional, not ||: Terraform before 1.12 evaluates both sides, and a null fails
+    # the comparison.
+    condition     = try(var.serverless.seconds_until_auto_pause, null) == null ? true : (var.serverless.min_capacity == 0 && var.serverless.seconds_until_auto_pause >= 300 && var.serverless.seconds_until_auto_pause <= 86400 && floor(var.serverless.seconds_until_auto_pause) == var.serverless.seconds_until_auto_pause)
+    error_message = "serverless.seconds_until_auto_pause must be a whole number from 300 to 86400, and only with min_capacity = 0."
+  }
+
+  validation {
+    condition     = (var.serverless != null) == (var.instances.instance_class == "db.serverless")
+    error_message = "serverless and instances.instance_class = \"db.serverless\" go together: set both, or neither."
   }
 }
 

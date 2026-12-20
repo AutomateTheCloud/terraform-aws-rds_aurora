@@ -4,6 +4,13 @@ All notable changes to this module are listed here. The format follows [Keep a C
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-20
+
+### Added
+
+- Aurora Serverless v2, with the new `serverless` input: `db.serverless` instances whose capacity follows the load between `min_capacity` and `max_capacity`, and that pause when nothing is connected if the minimum is `0`. Existing callers need no change.
+- An example of a cluster that pauses when idle.
+
 ## [1.0.1] - 2026-10-06
 
 ### Fixed
@@ -33,6 +40,7 @@ Initial release.
 - A `metadata` output with everything the module created.
 - Offline tests, and examples for a basic cluster and most options together.
 
-[Unreleased]: https://github.com/AutomateTheCloud/terraform-aws-rds_aurora/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/AutomateTheCloud/terraform-aws-rds_aurora/compare/v1.0.2...HEAD
+[1.0.2]: https://github.com/AutomateTheCloud/terraform-aws-rds_aurora/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/AutomateTheCloud/terraform-aws-rds_aurora/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/AutomateTheCloud/terraform-aws-rds_aurora/releases/tag/v1.0.0

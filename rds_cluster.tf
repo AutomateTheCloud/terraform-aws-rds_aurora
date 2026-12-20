@@ -42,6 +42,17 @@ resource "aws_rds_cluster" "this" {
   global_cluster_identifier      = try(var.global_cluster.identifier, null)
   enable_global_write_forwarding = local.secondary ? var.global_cluster.enable_write_forwarding : null
 
+  # The capacity limits of db.serverless instances. Without the block, the cluster has none.
+  dynamic "serverlessv2_scaling_configuration" {
+    for_each = var.serverless == null ? [] : [var.serverless]
+
+    content {
+      min_capacity             = serverlessv2_scaling_configuration.value.min_capacity
+      max_capacity             = serverlessv2_scaling_configuration.value.max_capacity
+      seconds_until_auto_pause = local.serverless_seconds_until_auto_pause
+    }
+  }
+
   tags = local.tags
 
   timeouts {

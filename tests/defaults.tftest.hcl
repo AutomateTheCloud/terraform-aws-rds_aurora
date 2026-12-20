@@ -34,6 +34,20 @@ variables {
 
 # Optional and computed arguments are unknown at plan when left unset, and a mocked apply
 # fills them with made-up values, so "left to AWS" is checked against the configuration.
+run "fixed_size_instances_by_default" {
+  command = plan
+  assert {
+    condition     = length(aws_rds_cluster.this.serverlessv2_scaling_configuration) == 0
+    error_message = "Without serverless, the cluster must have no Serverless v2 capacity block."
+  }
+  # Found in AWS: a cluster that stops using Serverless v2 still has limits there, and the
+  # provider reads them back. metadata must not follow them.
+  assert {
+    condition     = length(output.metadata.rds_cluster.serverlessv2_scaling_configuration) == 0
+    error_message = "Without serverless, metadata must show no Serverless v2 capacity limits."
+  }
+}
+
 run "keys_left_to_aws" {
   command = plan
   assert {
