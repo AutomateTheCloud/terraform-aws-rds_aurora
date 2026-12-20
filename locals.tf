@@ -15,6 +15,10 @@ locals {
   # master_password would make the whole metadata output sensitive.
   manage_master_user_password = !local.secondary && nonsensitive(var.master_password == null)
 
+  # Instances pause only with a minimum capacity of 0, and AWS refuses the setting with any
+  # other minimum. Sent explicitly, so the value does not depend on AWS's default.
+  serverless_seconds_until_auto_pause = try(var.serverless.min_capacity, null) == 0 ? coalesce(var.serverless.seconds_until_auto_pause, 300) : null
+
   # The scaling policies, keyed by a fixed name, from the inputs alone.
   autoscaling_policies = var.autoscaling == null ? {} : {
     for k, v in {

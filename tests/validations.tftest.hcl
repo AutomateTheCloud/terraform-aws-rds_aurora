@@ -407,6 +407,103 @@ run "ingress_bad_cidr" {
   expect_failures = [var.security_group_ingress]
 }
 
+run "serverless_min_capacity_step" {
+  command = plan
+  variables {
+    instances  = { instance_class = "db.serverless" }
+    serverless = { min_capacity = 0.25, max_capacity = 2 }
+  }
+  expect_failures = [var.serverless]
+}
+
+run "serverless_min_capacity_negative" {
+  command = plan
+  variables {
+    instances  = { instance_class = "db.serverless" }
+    serverless = { min_capacity = -1, max_capacity = 2 }
+  }
+  expect_failures = [var.serverless]
+}
+
+run "serverless_max_capacity_below_one" {
+  command = plan
+  variables {
+    instances  = { instance_class = "db.serverless" }
+    serverless = { min_capacity = 0, max_capacity = 0.5 }
+  }
+  expect_failures = [var.serverless]
+}
+
+run "serverless_max_capacity_too_high" {
+  command = plan
+  variables {
+    instances  = { instance_class = "db.serverless" }
+    serverless = { min_capacity = 0, max_capacity = 256.5 }
+  }
+  expect_failures = [var.serverless]
+}
+
+run "serverless_max_capacity_step" {
+  command = plan
+  variables {
+    instances  = { instance_class = "db.serverless" }
+    serverless = { min_capacity = 0, max_capacity = 1.25 }
+  }
+  expect_failures = [var.serverless]
+}
+
+run "serverless_max_capacity_below_min" {
+  command = plan
+  variables {
+    instances  = { instance_class = "db.serverless" }
+    serverless = { min_capacity = 4, max_capacity = 2 }
+  }
+  expect_failures = [var.serverless]
+}
+
+run "serverless_pause_delay_too_short" {
+  command = plan
+  variables {
+    instances  = { instance_class = "db.serverless" }
+    serverless = { min_capacity = 0, max_capacity = 2, seconds_until_auto_pause = 299 }
+  }
+  expect_failures = [var.serverless]
+}
+
+run "serverless_pause_delay_too_long" {
+  command = plan
+  variables {
+    instances  = { instance_class = "db.serverless" }
+    serverless = { min_capacity = 0, max_capacity = 2, seconds_until_auto_pause = 86401 }
+  }
+  expect_failures = [var.serverless]
+}
+
+run "serverless_pause_delay_without_zero_minimum" {
+  command = plan
+  variables {
+    instances  = { instance_class = "db.serverless" }
+    serverless = { min_capacity = 0.5, max_capacity = 2, seconds_until_auto_pause = 600 }
+  }
+  expect_failures = [var.serverless]
+}
+
+run "serverless_without_serverless_instances" {
+  command = plan
+  variables {
+    serverless = { min_capacity = 0, max_capacity = 2 }
+  }
+  expect_failures = [var.serverless]
+}
+
+run "serverless_instances_without_capacity" {
+  command = plan
+  variables {
+    instances = { instance_class = "db.serverless" }
+  }
+  expect_failures = [var.serverless]
+}
+
 run "storage_type_value" {
   command = plan
   variables {
@@ -443,5 +540,21 @@ run "edge_values_accepted" {
     backup          = { retention_period = 35 }
     cloudwatch_logs = { exports = ["postgresql", "iam-db-auth-error", "instance"], retention_in_days = 0 }
     autoscaling     = { min_capacity = 0, max_capacity = 15, target_connections = 1 }
+  }
+}
+
+run "serverless_edge_values_accepted" {
+  command = plan
+  variables {
+    instances  = { instance_class = "db.serverless" }
+    serverless = { min_capacity = 0, max_capacity = 256, seconds_until_auto_pause = 86400 }
+  }
+}
+
+run "serverless_equal_limits_accepted" {
+  command = plan
+  variables {
+    instances  = { instance_class = "db.serverless" }
+    serverless = { min_capacity = 1, max_capacity = 1 }
   }
 }

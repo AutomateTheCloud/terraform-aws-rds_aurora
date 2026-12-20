@@ -53,6 +53,60 @@ run "autoscaling_cpu_only" {
   }
 }
 
+run "serverless_pauses_when_idle" {
+  command = plan
+  variables {
+    instances  = { instance_class = "db.serverless", count = 2 }
+    serverless = { min_capacity = 0, max_capacity = 2 }
+  }
+  assert {
+    condition     = length(aws_rds_cluster.this.serverlessv2_scaling_configuration) == 1
+    error_message = "One Serverless v2 capacity block expected."
+  }
+  assert {
+    condition     = aws_rds_cluster.this.serverlessv2_scaling_configuration[0].min_capacity == 0 && aws_rds_cluster.this.serverlessv2_scaling_configuration[0].max_capacity == 2
+    error_message = "The capacity limits must be the ones given."
+  }
+  assert {
+    condition     = aws_rds_cluster.this.serverlessv2_scaling_configuration[0].seconds_until_auto_pause == 300
+    error_message = "With a minimum of 0, instances pause after 300 seconds unless told otherwise."
+  }
+  assert {
+    condition     = alltrue([for i in aws_rds_cluster_instance.this : i.instance_class == "db.serverless"]) && aws_rds_cluster.this.engine_mode == "provisioned"
+    error_message = "Every instance is db.serverless, in a provisioned-mode cluster, which is what Serverless v2 uses."
+  }
+}
+
+run "serverless_pause_delay" {
+  command = plan
+  variables {
+    instances  = { instance_class = "db.serverless" }
+    serverless = { min_capacity = 0, max_capacity = 1, seconds_until_auto_pause = 3600 }
+  }
+  assert {
+    condition     = aws_rds_cluster.this.serverlessv2_scaling_configuration[0].seconds_until_auto_pause == 3600
+    error_message = "The pause delay must be the one given."
+  }
+}
+
+run "serverless_never_pauses" {
+  command = plan
+  variables {
+    instances  = { instance_class = "db.serverless" }
+    serverless = { min_capacity = 0.5, max_capacity = 16 }
+  }
+  assert {
+    condition     = aws_rds_cluster.this.serverlessv2_scaling_configuration[0].min_capacity == 0.5 && aws_rds_cluster.this.serverlessv2_scaling_configuration[0].max_capacity == 16
+    error_message = "The capacity limits must be the ones given."
+  }
+  # The provider computes the attribute when it is not sent, so the plan cannot show it:
+  # check the value the module passes.
+  assert {
+    condition     = local.serverless_seconds_until_auto_pause == null
+    error_message = "With a minimum above 0 there is no pause delay to send: AWS refuses one."
+  }
+}
+
 run "global_primary" {
   command = plan
   variables {

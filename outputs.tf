@@ -7,7 +7,7 @@ output "metadata" {
 
     - `details` - The scope, purpose and environment, each with its `name`, `abbr` (lowercase, words joined by underscores) and `machine` (lowercase letters and numbers only) forms, and the `tags` applied to every resource.
     - `aws` - The `account.id`, and the `region` `name`, `abbr` (such as `use1` for `us-east-1`) and `description`.
-    - `rds_cluster` - The cluster's `id`, `arn`, `endpoint` (the writer), `reader_endpoint` (the readers, or the writer when there are none), `port`, `engine`, `engine_version_actual`, `master_username`, `master_user_secret` (a list with the Secrets Manager secret's `secret_arn`, when RDS keeps the password), `cluster_resource_id` (for IAM database authentication policies), `kms_key_id`, `hosted_zone_id` and the rest of its attributes. The instances are in `rds_cluster_instance`, not in a `cluster_members` list.
+    - `rds_cluster` - The cluster's `id`, `arn`, `endpoint` (the writer), `reader_endpoint` (the readers, or the writer when there are none), `port`, `engine`, `engine_version_actual`, `master_username`, `master_user_secret` (a list with the Secrets Manager secret's `secret_arn`, when RDS keeps the password), `cluster_resource_id` (for IAM database authentication policies), `kms_key_id`, `hosted_zone_id`, `serverlessv2_scaling_configuration` (a list with the limits from `serverless`, empty without it) and the rest of its attributes. The instances are in `rds_cluster_instance`, not in a `cluster_members` list.
     - `rds_cluster_instance` - The instances, in order (`<name>-1` first), each with its `identifier`, `endpoint`, `availability_zone`, `writer` (whether it is the writer now), `instance_class`, `dbi_resource_id` and the rest of its attributes.
     - `security_group` - The cluster's security group, with its `id`, `arn` and `name`. Use its `id` as a source in other groups' rules.
     - `vpc_security_group_ingress_rule` - The ingress rules, keyed like `security_group_ingress`, or `null` when there are none.
@@ -210,15 +210,25 @@ locals {
       restore_to_point_in_time              = aws_rds_cluster.this.restore_to_point_in_time
       s3_import                             = aws_rds_cluster.this.s3_import
       scaling_configuration                 = aws_rds_cluster.this.scaling_configuration
-      serverlessv2_scaling_configuration    = aws_rds_cluster.this.serverlessv2_scaling_configuration
-      skip_final_snapshot                   = aws_rds_cluster.this.skip_final_snapshot
-      snapshot_identifier                   = aws_rds_cluster.this.snapshot_identifier
-      source_region                         = aws_rds_cluster.this.source_region
-      storage_encrypted                     = aws_rds_cluster.this.storage_encrypted
-      storage_type                          = aws_rds_cluster.this.storage_type
-      tags                                  = aws_rds_cluster.this.tags
-      tags_all                              = aws_rds_cluster.this.tags_all
-      vpc_security_group_ids                = aws_rds_cluster.this.vpc_security_group_ids
+      # Empty without serverless: a cluster that no longer uses the limits still has some
+      # in AWS, and the provider reads them back, so they would show as a change to this
+      # output. With a minimum above 0 there is no pause delay in AWS; the provider
+      # then keeps the attribute's last value, or null, and reads it back as 0.
+      serverlessv2_scaling_configuration = [
+        for c in aws_rds_cluster.this.serverlessv2_scaling_configuration : {
+          max_capacity             = c.max_capacity
+          min_capacity             = c.min_capacity
+          seconds_until_auto_pause = c.min_capacity == 0 ? c.seconds_until_auto_pause : null
+        } if var.serverless != null
+      ]
+      skip_final_snapshot    = aws_rds_cluster.this.skip_final_snapshot
+      snapshot_identifier    = aws_rds_cluster.this.snapshot_identifier
+      source_region          = aws_rds_cluster.this.source_region
+      storage_encrypted      = aws_rds_cluster.this.storage_encrypted
+      storage_type           = aws_rds_cluster.this.storage_type
+      tags                   = aws_rds_cluster.this.tags
+      tags_all               = aws_rds_cluster.this.tags_all
+      vpc_security_group_ids = aws_rds_cluster.this.vpc_security_group_ids
     }
 
     rds_cluster_instance = [
